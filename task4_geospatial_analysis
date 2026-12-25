@@ -1,0 +1,202 @@
+import pandas as pd
+import matplotlib.pyplot as plt
+import os
+
+# =====================================
+# TASK 4: GEOSPATIAL DATA ANALYSIS
+# =====================================
+
+SALES_FILE = "store_sales_india.csv"
+COORD_FILE = "city_coordinates.csv"
+
+if not os.path.exists(SALES_FILE) or not os.path.exists(COORD_FILE):
+    print("Please add both CSV files to this folder.")
+    raise SystemExit
+
+sales = pd.read_csv(SALES_FILE)
+coordinates = pd.read_csv(COORD_FILE)
+
+sales.columns = sales.columns.str.strip().str.lower()
+coordinates.columns = coordinates.columns.str.strip().str.lower()
+
+# Required columns
+sales_required = ["city", "sales", "profit", "order_id", "customer_id"]
+coord_required = ["city", "latitude", "longitude"]
+
+for col in sales_required:
+    if col not in sales.columns:
+        print("Missing sales column:", col)
+        raise SystemExit
+
+for col in coord_required:
+    if col not in coordinates.columns:
+        print("Missing coordinate column:", col)
+        raise SystemExit
+
+# STEP 1: CLEAN DATA
+sales["city"] = sales["city"].astype(str).str.strip().str.title()
+coordinates["city"] = coordinates["city"].astype(str).str.strip().str.title()
+
+for col in ["sales", "profit"]:
+    sales[col] = pd.to_numeric(sales[col], errors="coerce")
+
+coordinates["latitude"] = pd.to_numeric(
+    coordinates["latitude"], errors="coerce"
+)
+
+coordinates["longitude"] = pd.to_numeric(
+    coordinates["longitude"], errors="coerce"
+)
+
+sales = sales.dropna(subset=["city", "sales", "profit"])
+coordinates = coordinates.dropna(
+    subset=["city", "latitude", "longitude"]
+)
+
+# STEP 2: TOTALS BY CITY
+city_data = sales.groupby("city").agg(
+    Total_Sales=("sales", "sum"),
+    Total_Profit=("profit", "sum"),
+    Total_Orders=("order_id", "nunique"),
+    Total_Customers=("customer_id", "nunique")
+).reset_index()
+
+# STEP 3: MERGE LOCATION DATA
+result = pd.merge(
+    city_data,
+    coordinates,
+    on="city",
+    how="left"
+)
+
+result = result.dropna(subset=["latitude", "longitude"])
+
+if result.empty:
+    print("No matching cities found in the two CSV files.")
+    raise SystemExit
+
+# STEP 4: CALCULATE DEMAND AND PRESENCE
+result["Demand"] = (
+    result["Total_Sales"] / result["Total_Sales"].max() * 100
+)
+
+result["Presence"] = (
+    result["Total_Customers"] /
+    result["Total_Customers"].max() * 100
+)
+
+result["Opportunity"] = result["Demand"] - result["Presence"]
+
+# STEP 5: IDENTIFY EXPANSION AREAS
+result["Category"] = result.apply(
+    lambda row:
+    "High Demand - Low Presence"
+    if row["Opportunity"] > 20
+    else "Balanced or Low Opportunity",
+    axis=1
+)
+
+print("\n========== CITY SALES REPORT ==========")
+print(result[[
+    "city", "Total_Sales", "Total_Profit",
+    "Total_Orders", "Total_Customers"
+]])
+
+print("\n========== EXPANSION OPPORTUNITIES ==========")
+opportunities = result.sort_values(
+    "Opportunity", ascending=False
+)
+
+print(opportunities[[
+    "city", "Demand", "Presence", "Opportunity", "Category"
+]].head(10))
+
+# STEP 6: MAP OF SALES BY CITY
+plt.figure(figsize=(10, 7))
+
+scatter = plt.scatter(
+    result["longitude"],
+    result["latitude"],
+    s=result["Total_Sales"] / result["Total_Sales"].max() * 1000,
+    c=result["Total_Sales"],
+    cmap="viridis",
+    alpha=0.7
+)
+
+plt.colorbar(scatter, label="Total Sales")
+
+for _, row in result.iterrows():
+    plt.annotate(
+        row["city"],
+        (row["longitude"], row["latitude"]),
+        fontsize=8
+    )
+
+plt.title("Geographical Sales Distribution in India")
+plt.xlabel("Longitude")
+plt.ylabel("Latitude")
+plt.grid(True)
+plt.tight_layout()
+plt.savefig("india_sales_map.png")
+plt.show()
+
+# STEP 7: DEMAND VS PRESENCE
+plt.figure(figsize=(9, 6))
+
+plt.scatter(
+    result["Presence"],
+    result["Demand"],
+    s=100
+)
+
+for _, row in result.iterrows():
+    plt.annotate(
+        row["city"],
+        (row["Presence"], row["Demand"]),
+        fontsize=8
+    )
+
+plt.xlabel("Customer Presence (%)")
+plt.ylabel("Sales Demand (%)")
+plt.title("Demand vs Customer Presence")
+plt.grid(True)
+plt.tight_layout()
+plt.savefig("demand_presence.png")
+plt.show()
+
+# STEP 8: TOP SALES CITIES
+top_cities = result.nlargest(10, "Total_Sales")
+
+plt.figure(figsize=(9, 5))
+plt.bar(top_cities["city"], top_cities["Total_Sales"])
+plt.title("Top 10 Cities by Sales")
+plt.xlabel("City")
+plt.ylabel("Total Sales")
+plt.xticks(rotation=35, ha="right")
+plt.tight_layout()
+plt.savefig("top_sales_cities.png")
+plt.show()
+
+# STEP 9: RECOMMENDATIONS
+print("\n========== RECOMMENDATIONS ==========")
+
+for _, row in opportunities.head(3).iterrows():
+    if row["Opportunity"] > 0:
+        print(
+            "Consider expansion in",
+            row["city"],
+            "- Demand exceeds customer presence."
+        )
+
+print("\nAreas to avoid or review:")
+for _, row in result.nsmallest(2, "Opportunity").iterrows():
+    print(row["city"], "- Lower demand relative to presence.")
+
+# STEP 10: SAVE RESULTS
+result.to_csv("geospatial_analysis_report.csv", index=False)
+
+print("\nGeospatial Analysis Completed!")
+print("Saved: geospatial_analysis_report.csv")
+print("Saved: india_sales_map.png")
+print("Saved: demand_presence.png")
+print("Saved: top_sales_cities.png")
